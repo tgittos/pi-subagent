@@ -48,7 +48,7 @@ Three additional built-in tools are available but off by default:
 
 ## Isolation flags
 
-- `--no-extensions` - Disable normal extension discovery. Use for an independent run that should not inherit unrelated extension behavior or extension-provided tools. The subagent control bridge is still explicitly loaded.
+- `--no-extensions` - Disable normal extension discovery. Use for an independent run that should not inherit unrelated extension behavior or extension-provided tools. The subagent control bridge is still explicitly loaded. Models defined by extensions (for example a local-LLM provider) are not available with this flag: spawn refuses to start and explains the fix. Omit it or pass `--provider`/`--model` for a built-catalog model instead.
 - `--no-skills` - Hide installed skills from the child. Use for tightly specified tasks that should rely only on the supplied prompt and files.
 - `--no-prompt-templates` - Disable prompt-template commands. Usually unnecessary, but useful when testing a minimal child environment.
 - `--no-context-files` - Ignore repository instruction files such as `AGENTS.md` and `CLAUDE.md`. Use only when those instructions would bias an independent investigation. Do not use for implementation unless intentionally bypassing repository guidance.
@@ -66,6 +66,8 @@ subagent wait <handle>
 Run `subagent list` at any time to rediscover active subagents and their handles, names, and current states if you no longer remember them.
 
 `wait` follows the durable session state and prints the latest final assistant response. Run it directly so the bash tool returns that response; do not redirect it to a file or pipe it unless the user explicitly asks for an artifact. Do not infer completion from captured terminal text. Set the bash timeout above `wait`'s default 1800-second deadline.
+
+If the child dies at startup, `wait` (and `status`) include the child's captured stderr in the failure message, so a launch failure names the cause instead of only saying the run exited.
 
 ## Communicate
 

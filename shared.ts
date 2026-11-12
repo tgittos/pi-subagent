@@ -151,6 +151,18 @@ export function removeRunDir(runDir: string): void {
 	rmSync(runDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
+/** Trailing lines of the child's captured stderr, for surfacing launch failures. */
+export function readChildError(runDir: string): string | undefined {
+	try {
+		const content = readFileSync(join(runDir, "child.err"), "utf8").replace(/\u001b\[[0-9;]*m/g, "");
+		const lines = content.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+		if (lines.length === 0) return undefined;
+		return lines.slice(-3).join(" ").slice(0, 400);
+	} catch {
+		return undefined;
+	}
+}
+
 export function tmuxSessionExists(session: string): boolean {
 	return spawnSync("tmux", ["has-session", "-t", session], { stdio: "ignore" }).status === 0;
 }
@@ -182,6 +194,11 @@ export function launchRun(metadata: RunMetadata, initialArgs: string[] = []): vo
 			"--",
 			"env",
 			`PI_SUBAGENT_RUN_DIR=${metadata.runDir}`,
+			// Capture the child's stderr: when pi exits at startup (e.g. an unresolvable
+			// provider) the tmux session disappears and this file is the only record of why.
+			"sh",
+			"-c",
+			`exec "$0" "$@" 2>>"$PI_SUBAGENT_RUN_DIR/child.err"`,
 			launcher,
 			"--session",
 			metadata.sessionFile,

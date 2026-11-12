@@ -12,6 +12,7 @@ import {
 	inboxDir,
 	launchRun,
 	listRuns,
+	readChildError,
 	readLatestAssistant,
 	readMetadata,
 	removeRunDir,
@@ -154,6 +155,21 @@ function spawnSubagent(args: string[]): void {
 		fail("--tools requires at least one tool name");
 	if (prompts.length === 0 && files.length === 0) fail("spawn requires at least one --prompt or --file");
 	if (!existsSync(cwd)) fail(`Working directory not found: ${cwd}`);
+	if (noExtensions) {
+		// --no-extensions disables the extensions that may define the model (e.g. a local-LLM
+		// provider); verify it resolves before spawning a child that would exit at startup.
+		const probe = spawnSync("pi", ["--no-extensions", "--list-models", model], {
+			encoding: "utf8",
+			timeout: 20000,
+		});
+		if (!probe.error) {
+			const output = probe.stdout ?? "";
+			if (!output.includes("provider") || output.includes("No models matching"))
+				fail(
+					`Model ${provider}/${model} is not available with --no-extensions: it is provided by an extension that --no-extensions disables. Spawn without --no-extensions, or pass --provider/--model for a model in the built-in catalog.`,
+				);
+		}
+	}
 
 	const handle = generateHandle();
 	const runDir = runDirForHandle(handle);
@@ -206,9 +222,14 @@ function spawnSubagent(args: string[]): void {
 function statusSubagent(args: string[]): void {
 	if (args.length !== 1) usage();
 	const metadata = getRun(args[0]);
+	const state = effectiveRunState(metadata);
 	process.stdout.write(
-		`${runDisplayName(metadata)}: ${effectiveRunState(metadata)} (${metadata.provider}/${metadata.model}, ${metadata.thinking})\nAttach: tmux attach -t ${metadata.tmuxSession}\n`,
+		`${runDisplayName(metadata)}: ${state} (${metadata.provider}/${metadata.model}, ${metadata.thinking})\nAttach: tmux attach -t ${metadata.tmuxSession}\n`,
 	);
+	if (state === "exited") {
+		const error = readChildError(metadata.runDir);
+		if (error) process.stdout.write(`Child error: ${error}\n`);
+	}
 }
 
 function renameSubagent(args: string[]): void {
@@ -270,10 +291,16 @@ async function waitSubagent(args: string[]): Promise<void> {
 			: false;
 		const state = effectiveRunState(metadata);
 		if (state === "error") fail(metadata.error || `${handle} failed`);
-		if (state === "exited") fail(`${handle} exited before finishing`);
+		if (state === "exited") {
+			const error = readChildError(metadata.runDir);
+			fail(`${handle} exited before finishing${error ? `: ${error}` : ""}`);
+		}
 		if (metadata.hasStarted && state === "idle" && !pending) {
 			const message = readLatestAssistant(metadata.sessionFile);
-			if (!message) fail(`${handle} finished without an assistant response`);
+			if (!message) {
+				const error = readChildError(metadata.runDir);
+				fail(`${handle} finished without an assistant response${error ? `: ${error}` : ""}`);
+			}
 			process.stdout.write(`${handle} finished\n\n${assistantText(message)}\n`);
 			if (message.stopReason === "error" || message.stopReason === "aborted") process.exitCode = 1;
 			return;
